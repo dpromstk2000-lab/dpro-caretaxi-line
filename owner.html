@@ -98,7 +98,7 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{cursor:not-allo
   .operation-demo-banner.compact{width:min(100% - 24px,1100px)}
 }
 </style>
-<link rel="stylesheet" href="./owner-ui-r1.css"></head>
+<link rel="stylesheet" href="./owner-ui-r1.css"><link rel="stylesheet" href="./owner-settings-r2.css"></head>
 <body class="operation-demo-page">
 <div id="loginView" class="login-wrap">
   <form id="loginForm" class="login-card">
@@ -169,4 +169,4 @@ $("phoneForm").onsubmit=async e=>{e.preventDefault();$("phoneError").classList.a
 document.querySelectorAll(".toolbar [data-filter]").forEach(b=>b.onclick=()=>{document.querySelectorAll(".toolbar [data-filter]").forEach(x=>x.classList.remove("active"));b.classList.add("active");filter=b.dataset.filter;renderTrips()});$("reloadBtn").onclick=load;$("targetDate").onchange=()=>{syncDateDisplay();load()};$("logoutBtn").onclick=()=>{clearSession();openLogin()};
 const today=tokyoDateValue();setTargetDate(today);try{const s=JSON.parse(sessionStorage.getItem(SESSION_KEY)||"null");if(s?.token){session=s;openApp();load()}else openLogin()}catch{openLogin()}
 })();
-</script><script src="./owner-ui-r1.js"></script></body></html>
+</script><script src="./owner-ui-r1.js"></script><script src="./owner-settings-r2.js"></script></body></html>

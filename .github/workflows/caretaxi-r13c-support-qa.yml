@@ -10,6 +10,8 @@ on:
       - 'caretaxi-support.css'
       - 'caretaxi-operation-guide.html'
       - 'owner-demo.html'
+      - 'owner.html'
+      - 'config.js'
   pull_request:
     branches: [main]
     paths:
@@ -19,6 +21,8 @@ on:
       - 'caretaxi-support.css'
       - 'caretaxi-operation-guide.html'
       - 'owner-demo.html'
+      - 'owner.html'
+      - 'config.js'
 permissions:
   contents: read
 jobs:
@@ -50,11 +54,22 @@ jobs:
           import subprocess
           base='31aa3e940facf93021039480c968d11d7cd50b33'
           def old(f): return subprocess.check_output(['git','show',base+':'+f])
-          for f in ['config.js','owner-settings-r2.js','owner-settings-r2.css','owner-ui-r1.css','tutorial.js','tutorial.css','guide-center.html']:
+          for f in ['owner-settings-r2.js','owner-settings-r2.css','owner-ui-r1.css','tutorial.js','tutorial.css','guide-center.html']:
               assert Path(f).read_bytes()==old(f),f
-          for f in ['owner.html','owner-ipad.html','staff.html','member.html','index.html','billing.html','ledger.html','system-check.html','preview.html']:
+          for f in ['owner-ipad.html','staff.html','member.html','index.html','billing.html','ledger.html','system-check.html','preview.html']:
               before=B(old(f),'html.parser'); after=B(Path(f).read_text(),'html.parser')
               assert [x.text for x in before.select('script:not([src])')]==[x.text for x in after.select('script:not([src])')],f
+          cfg=old('config.js').decode(); marker='/* DPRO TUTORIAL R3 client-only loader.'
+          assert Path('config.js').read_text()==cfg.split(marker)[0]+'/* R13C: legacy floating tutorial launcher retired; per-page operation support is the sole entry. */\n'
+          original=B(old('owner.html'),'html.parser').select_one('script:not([src])').text
+          r1=old('owner-ui-r1.js').decode().replace('<a href="./guide-center.html#start">操作ガイド</a>','')
+          assert Path('owner-ui-r1.js').read_text()==r1
+          r2=old('owner-settings-r2.js').decode().replace("if(ev.target.closest('button,a')!==button&&ev.target.closest('button,a'))clear()", "if(ev.target.closest('button,a')!==button&&ev.target.closest('button,a')&&!ev.target.closest('#ctSupportEntry'))clear()")
+          boot='const today=tokyoDateValue();setTargetDate(today);'
+          expected=original.replace(boot,'/* R13C: existing R1/R2 UI extensions execute inside the owner application closure. */\n'+r1+'\n'+r2+'\n'+boot)
+          owner=B(Path('owner.html').read_text(),'html.parser')
+          assert owner.select_one('script:not([src])').text==expected,'owner existing business/auth code differs'
+          assert not owner.select('script[src="./owner-ui-r1.js"],script[src="./owner-settings-r2.js"]'),'duplicate extension execution'
           before=B(old('owner-demo.html'),'html.parser');after=B(Path('owner-demo.html').read_text(),'html.parser')
           assert before.select_one('meta[http-equiv="Content-Security-Policy"]')['content']==after.select_one('meta[http-equiv="Content-Security-Policy"]')['content']
           assert len(after.select('script[src]'))==0
@@ -117,15 +132,34 @@ jobs:
              for j in range(n):p.locator(f'[data-job="{j}"]').click();assert p.locator('article h2').is_visible()
             check('guide-'+r,guide)
             def pr():
-             p.goto(url+'caretaxi-support-print.html?role='+r);p.evaluate('window.print=()=>window.ctPrinted=(window.ctPrinted||0)+1');p.locator('#print').click();assert p.evaluate('window.ctPrinted')==1;p.pdf(path=str(out/f'{r}-quick.pdf'),prefer_css_page_size=True);p.locator('#detail').click();p.locator('#print').click();assert p.evaluate('window.ctPrinted')==2;p.pdf(path=str(out/f'{r}-detail.pdf'),prefer_css_page_size=True)
-             with fitz.open(out/f'{r}-quick.pdf') as d:assert len(d)==1,(r,len(d));assert abs(d[0].rect.width-595)<3 and abs(d[0].rect.height-842)<3
-             with fitz.open(out/f'{r}-detail.pdf') as d:assert len(d)>=1;assert all(x.get_text().strip() for x in d)
+             p.goto(url+'caretaxi-support-print.html?role='+r);p.evaluate('() => { window.ctPrinted=0; window.print=()=>{window.ctPrinted++}; }');assert p.evaluate('window.ctPrinted')==0,'print spy initialized incorrectly';p.locator('#print').click();assert p.evaluate('window.ctPrinted')==1,'quick print call count';p.pdf(path=str(out/f'{r}-quick.pdf'),prefer_css_page_size=True);p.locator('#detail').click();p.locator('#print').click();assert p.evaluate('window.ctPrinted')==2,'detail print call count';p.pdf(path=str(out/f'{r}-detail.pdf'),prefer_css_page_size=True)
+             with fitz.open(out/f'{r}-quick.pdf') as d:assert len(d)==1,(r,len(d));assert abs(d[0].rect.width-595)<3 and abs(d[0].rect.height-842)<3,(r,'A4',str(d[0].rect));assert d[0].get_text().strip(),(r,'empty quick PDF')
+             with fitz.open(out/f'{r}-detail.pdf') as d:assert len(d)>=1;assert all(x.get_text().strip() for x in d),(r,'empty detail PDF page')
             check('print-'+r,pr)
            res.append(['isolated-demo-and-support-external-requests','PASS' if not blocked else 'FAIL',list(blocked)])
            for f in ['owner.html','owner-ipad.html','staff.html','member.html','index.html','billing.html','ledger.html','system-check.html','preview.html','demo-guide.html']:
             def entry():
-             p.goto(url+f);assert p.locator('#ctSupportEntry').count()==1;assert p.locator('#dpro-tutorial-launcher').count()==0;assert p.locator('#ctSupportEntry').evaluate('(e)=>e.parentElement.lastElementChild===e')
+             p.goto(url+f);assert p.locator('#ctSupportEntry').count()==1,(f,'entry count');assert p.locator('#dpro-tutorial-launcher').count()==0,(f,'legacy launcher');assert p.locator('#ctSupportEntry').evaluate('(e)=>e.parentElement.lastElementChild===e'),(f,'entry not last');assert not p.locator('script[src*="tutorial.js"]').count(),(f,'legacy script');
+             if f=='owner.html':assert p.locator('.r1-side #ctSupportEntry').count()==1 and p.locator('#r2SettingsOpen').count()==1,'owner sidebar / settings missing'
             check('entry-'+f,entry)
+           def owner_mock():
+            p.goto(url+'owner.html')
+            api='https://dpro-caretaxi-line-api.dpromstk2000.workers.dev'
+            mock_calls=[]
+            def mocked(route):
+             req=route.request; path=req.url.removeprefix(api); mock_calls.append([req.method,path]);headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'content-type,authorization','Access-Control-Allow-Methods':'GET,POST,OPTIONS'}
+             if req.method=='OPTIONS':route.fulfill(status=204,headers=headers);return
+             payload={('POST','/v1/auth/admin'):{'ok':True,'token':'isolated-qa-fake-token'},('POST','/v1/admin/dashboard'):{'ok':True,'organization':{'name':'架空QA事業所','is_demo':True},'counts':{},'trips':[],'resources':{}},('GET','/v1/admin/organization'):{'ok':True,'organization':{'name':'架空QA事業所','is_demo':True},'settings':{}}}.get((req.method,path))
+             if payload is None:route.abort();return
+             route.fulfill(status=200,headers=headers,json=payload)
+            p.route(api+'/**',mocked)
+            try:
+             p.locator('#adminCode').fill('1234');p.locator('#loginForm button[type=submit]').click();p.locator('#metrics button').first.wait_for();assert p.locator('#ctSupportEntry').is_visible(),'owner support hidden after login'
+             p.locator('#r2SettingsOpen').click();p.wait_for_function("document.querySelector('#r2SettingsStatus').textContent==='取得完了（読み取り専用）'");p.locator('#ctSupportEntry').click();p.locator('#ctSupportDialog[open]').wait_for();p.keyboard.press('Escape');assert p.locator('#r2Settings').is_visible(),'support closed settings'
+             p.locator('#logoutBtn').click();assert p.locator('#loginView').is_visible();assert p.evaluate("sessionStorage.getItem(CARETAXI_CONFIG.ADMIN_SESSION_KEY)") is None
+             assert all(x[0]=='OPTIONS' or tuple(x) in {('POST','/v1/auth/admin'),('POST','/v1/admin/dashboard'),('GET','/v1/admin/organization')} for x in mock_calls),mock_calls
+            finally:p.unroute(api+'/**',mocked)
+           check('owner-mocked-settings-and-support',owner_mock)
            def separate():
             p.goto(url+'index.html');p.locator('#ctSupportEntry').click()
             with c.expect_page() as pop:p.locator('.ct-green').click()

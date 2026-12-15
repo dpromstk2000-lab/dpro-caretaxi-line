@@ -102,6 +102,7 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{cursor:not-allo
   .operation-demo-banner.compact{width:min(100% - 24px,1100px)}
 }
 </style>
+<link rel="stylesheet" href="./caretaxi-support.css?v=R13C">
 </head>
 <body class="operation-demo-page">
 <header class="hero">
@@ -189,5 +190,6 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{cursor:not-allo
   function uuid(){if(crypto.randomUUID)return crypto.randomUUID();const a=crypto.getRandomValues(new Uint8Array(16));a[6]=a[6]&15|64;a[8]=a[8]&63|128;return[...a].map(x=>x.toString(16).padStart(2,"0")).join("").replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,"$1-$2-$3-$4-$5");}
 })();
 </script>
+<script src="./caretaxi-support.js?v=R13C"></script>
 </body>
 </html>

@@ -26,7 +26,8 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{cursor:not-allo
 @media(max-width:650px){.date-control{min-width:0;width:100%;font-size:14px;padding-left:10px;padding-right:38px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
-</style></head>
+</style><link rel="stylesheet" href="./caretaxi-support.css?v=R13C">
+</head>
 <body>
 <div id="loginView" class="login"><form id="loginForm" class="loginbox"><small><b>DPRO CARE TAXI</b></small><h1>料金・支払管理</h1><p>見積内訳、確定料金、入金状況を管理します。</p><div id="loginError" class="error hidden" role="alert"></div><div class="field"><label>管理コード</label><div class="code"><input id="adminCode" type="password" inputmode="numeric" placeholder="デモ：1234" required><button id="clearCode" class="btn" type="button">×</button></div></div><button class="btn primary" style="width:100%;margin-top:10px" type="submit">料金管理を開く</button></form></div>
 <div id="appView" class="hidden"><header class="top"><div class="topin"><div class="brand"><small>DPRO CARE TAXI</small><h1 id="orgName">料金・支払管理</h1></div><div class="actions"><button id="ownerBtn">管理者PC</button><button id="reloadBtn">最新情報</button><button id="logoutBtn">ログアウト</button></div></div></header><main class="shell"><div class="notice">営業デモ環境です。実際の請求・決済は行われません。</div><section id="metrics" class="metrics"></section><div class="layout"><section class="panel"><div class="panelhead"><h2>送迎予約</h2><span class="tag">全期間・最新200件</span></div><div class="toolbar"><button class="btn active" data-filter="all">すべて</button><button class="btn" data-filter="unpaid">未払い</button><button class="btn" data-filter="partial">一部入金</button><button class="btn" data-filter="paid">支払済み</button></div><div id="tripList" class="triplist"></div></section><section class="panel"><div class="panelhead"><h2 id="billingTitle">料金明細</h2><span id="paymentTag" class="tag">予約を選択</span></div><div id="billingContent" class="content"><div class="empty">左の予約を選択してください。</div></div></section></div></main></div><div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -698,4 +699,5 @@ try{
   showLogin();
 }
 })();
-</script></body></html>
+</script><script src="./caretaxi-support.js?v=R13C"></script>
+</body></html>

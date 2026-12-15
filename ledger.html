@@ -33,6 +33,7 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{cursor:not-allo
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
 </style>
+<link rel="stylesheet" href="./caretaxi-support.css?v=R13C">
 </head>
 <body>
 <div id="loginView" class="login">
@@ -143,5 +144,6 @@ $("clearCode").onclick=()=>{$("adminCode").value="";$("adminCode").focus()};$("o
 try{const s=JSON.parse(sessionStorage.getItem(KEY)||"null");if(s?.token&&Number(s.expires_at||0)>Date.now()){session=s;showApp();load()}else showLogin()}catch{showLogin()}
 })();
 </script>
+<script src="./caretaxi-support.js?v=R13C"></script>
 </body>
 </html>

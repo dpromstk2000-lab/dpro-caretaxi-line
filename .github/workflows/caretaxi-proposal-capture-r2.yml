@@ -1,0 +1,193 @@
+name: CARETAXI Proposal R2 Isolated Capture QA
+
+# CAPTURE_QA_STANDARD: branch-only one-file push bootstrap, manual dispatch where available.
+# No deploy, no PR, no production credentials, no repository writes.
+on:
+  push:
+    branches: [proposal-caretaxi-capture-r2]
+    paths:
+      - '.github/workflows/caretaxi-proposal-capture-r2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: caretaxi-proposal-capture-r2
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/proposal-caretaxi-capture-r2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Verify capture branch only
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          path: branch-audit
+      - name: Guard pinned main ancestry and one-file change
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = "refs/heads/proposal-caretaxi-capture-r2"
+          cd branch-audit
+          git merge-base --is-ancestor 5fc17c952593de93c4ec69fb38660e5c9d6be32b HEAD
+          test "$(git diff --name-only 5fc17c952593de93c4ec69fb38660e5c9d6be32b HEAD)" = '.github/workflows/caretaxi-proposal-capture-r2.yml'
+          test -z "$(git status --porcelain)"
+      - name: Checkout fixed industry source (read only)
+        uses: actions/checkout@v4
+        with:
+          ref: 5fc17c952593de93c4ec69fb38660e5c9d6be32b
+          persist-credentials: false
+          path: source
+      - name: Checkout approved official cover photo source (read only)
+        uses: actions/checkout@v4
+        with:
+          repository: dpromstk2000-lab/dpro-shop-official-site
+          ref: beb680758bb428696bc82456941c3192343a1432
+          persist-credentials: false
+          path: official-photo
+          sparse-checkout: systems/caretaxi-r10-hero.webp
+          sparse-checkout-cone-mode: false
+      - name: Verify source SHA and official photo blob
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          test "$(git -C source rev-parse HEAD)" = '5fc17c952593de93c4ec69fb38660e5c9d6be32b'
+          test "$(git -C official-photo rev-parse HEAD)" = 'beb680758bb428696bc82456941c3192343a1432'
+          test "$(git -C official-photo hash-object systems/caretaxi-r10-hero.webp)" = 'cb2afef7637a198e22a0d56e0d6d57b34b91e233'
+          cp official-photo/systems/caretaxi-r10-hero.webp evidence/caretaxi-r10-hero.webp
+          printf 'official_source_sha=%s\nblob_sha1=%s\nsource_url=%s\n' 'beb680758bb428696bc82456941c3192343a1432' 'cb2afef7637a198e22a0d56e0d6d57b34b91e233' 'https://github.com/dpromstk2000-lab/dpro-shop-official-site/blob/beb680758bb428696bc82456941c3192343a1432/systems/caretaxi-r10-hero.webp' > evidence/photo-source.txt
+          sha256sum evidence/caretaxi-r10-hero.webp >> evidence/photo-source.txt
+          printf 'source_sha=%s\ncapture_workflow_commit=%s\nbranch=%s\nrun_id=%s\n' '5fc17c952593de93c4ec69fb38660e5c9d6be32b' "$GITHUB_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" > evidence/source.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser QA dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install 'playwright==1.51.0' pillow
+          python -m playwright install --with-deps chromium
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Capture actual pinned HTML using loopback and synthetic API only
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/caretaxi-capture.py" <<'PY_CAPTURE'
+          import datetime as dt, hashlib, json, pathlib, threading, functools, http.server, sys, csv, os
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright
+          from zoneinfo import ZoneInfo
+          from PIL import Image
+          SOURCE='5fc17c952593de93c4ec69fb38660e5c9d6be32b'
+          API='https://dpro-caretaxi-line-api.dpromstk2000.workers.dev'
+          ROOT=pathlib.Path(sys.argv[1]).resolve(); OUT=pathlib.Path(sys.argv[2]).resolve(); OUT.mkdir(parents=True,exist_ok=True)
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def log_message(self,*args): pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Handler,directory=str(ROOT)))
+          threading.Thread(target=server.serve_forever,daemon=True).start(); origin=f'http://127.0.0.1:{server.server_port}/'
+          checks=[]; shots=[]; blocked=[]; mocks=[]; errors=[]; local=[]
+          now=dt.datetime.now(ZoneInfo('Asia/Tokyo')); today=now.date().isoformat(); future=(now.date()+dt.timedelta(days=3)).isoformat()
+          def stamp(): return dt.datetime.now(dt.timezone.utc).isoformat()
+          def check(name,fn):
+              try: fn(); checks.append([name,'PASS','']); print('PASS',name,flush=True)
+              except Exception as e: checks.append([name,'FAIL',str(e)[:600]]); print('FAIL',name,str(e)[:250],flush=True)
+          def snap(page,name,role,mode,marker):
+              page.locator(marker).first.wait_for(state='visible'); page.evaluate('document.fonts.ready'); page.locator(marker).first.scroll_into_view_if_needed(); page.wait_for_timeout(200)
+              assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1'), 'horizontal overflow'
+              f=OUT/(name+'.png'); page.screenshot(path=str(f),full_page=False,animations='disabled')
+              with Image.open(f) as im: width,height=im.size
+              shots.append(dict(file=f.name,sha256=hashlib.sha256(f.read_bytes()).hexdigest(),width=width,height=height,captured_at=stamp(),role=role,route=page.url.replace(origin,'https://dpromstk2000-lab.github.io/dpro-caretaxi-line/'),source_sha=SOURCE,condition=mode,result='PASS',marker=marker))
+          org={'name':'架空QA事業所（撮影専用）','is_demo':True,'organization_code':'dpro_caretaxi_demo','timezone':'Asia/Tokyo'}
+          settings={'booking_interval_minutes':30,'confirmed_time_step_minutes':30,'request_deadline_hours':0,'allow_same_day_request':True,'allow_return_time_undecided':True,'line_notifications_enabled':False}
+          hours=[{'weekday':i,'is_open':True,'open_time':'08:00','close_time':'18:00','last_request_time':'17:30'} for i in range(7)]
+          customer={'id':'c1','customer_no':'QA-C001','full_name':'架空予約者 A','full_name_kana':'カクウヨヤクシャ','customer_type':'family','phone':'00000000000','passenger_count':1,'trip_count':3}
+          passenger={'id':'p1','passenger_no':'QA-P001','full_name':'架空利用者 A','name':'架空利用者 A','mobility_type':'wheelchair','address':'架空の住所','relationship':'家族','assistance_needs':['乗降介助'],'favorite_places':[{'place_name':'病院（見本）'}],'customer_count':1,'trip_count':3,'safety_notes':'段差あり（見本）'}
+          resources={'vehicles':[{'id':'v1','name':'車両1号（見本）','vehicle_type':'wheelchair'}],'staff':[{'id':'s1','name':'運転担当A（見本）','role_type':'driver'},{'id':'s2','name':'介助担当B（見本）','role_type':'caregiver'}],'equipment':[{'id':'e1','name':'車いす（見本）'}]}
+          base_trip={'id':'t1','trip_id':'t1','trip_no':'QA-T001','requested_pickup_at':today+'T10:30:00+09:00','scheduled_pickup_at':today+'T10:30:00+09:00','reserved_from':today+'T10:30:00+09:00','passenger_name':passenger['full_name'],'customer_name':customer['full_name'],'customer_phone':customer['phone'],'pickup_place_name':'自宅（見本）','pickup_address':'架空迎え先','destination_place_name':'病院（見本）','destination_address':'架空目的地','booking_source':'phone','status':'assigned','trip_type':'round_trip','return_mode':'contact_when_ready','mobility_type':'wheelchair','assistance_summary':'乗降介助（見本）','vehicle_name':'車両1号（見本）','driver_name':'担当A（見本）','estimate_total_yen':6500,'final_total_yen':6500,'paid_total_yen':3000,'payment_status':'partial','balance_yen':3500}
+          trips=[dict(base_trip,id='t1',trip_no='QA-T001',status='assigned'),dict(base_trip,id='t2',trip_no='QA-T002',status='requested',passenger_name='架空利用者 B',vehicle_name='',driver_name=''),dict(base_trip,id='t3',trip_no='QA-T003',status='completed',passenger_name='架空利用者 C')]
+          leg=dict(base_trip,id='l1',trip_leg_id='l1',leg_type='outbound',leg_status='assigned',assignment_role='driver',status='assigned',incident_count=0)
+          member_trip=dict(base_trip,passenger=passenger,legs=[leg],member_requests=[])
+          auth={'ok':True,'token':'isolated-qa-token-not-real','expires_at':int((now+dt.timedelta(hours=1)).timestamp()*1000),'organization':org,'staff':resources['staff'][0]}
+          responses={('POST','/v1/auth/admin'):auth,('POST','/v1/auth/staff'):auth,('POST','/v1/auth/member'):auth,('GET','/v1/config/public'):{'ok':True,'organization':org,'settings':settings,'business_hours':hours,'holidays':[]},('POST','/v1/admin/dashboard'):{'ok':True,'organization':org,'counts':{'today_trips':3,'pending_trips':1,'unassigned_trips':1,'return_waiting':0,'operating':0,'completed_today':1,'pending_member_requests':0,'unpaid':1},'trips':trips,'resources':resources},('GET','/v1/admin/organization'):{'ok':True,'organization':org,'settings':settings,'business_hours':hours,'holidays':[]},('POST','/v1/staff/today'):{'ok':True,'organization':org,'staff':resources['staff'][0],'date':today,'counts':{'assigned_today':1,'upcoming':1,'operating':0,'completed':0,'incidents_today':0},'trips':[leg]},('POST','/v1/staff/trip-detail'):{'ok':True,'trip':base_trip,'leg':leg,'passenger':passenger,'vehicle':resources['vehicles'][0],'team':[{'name':'担当A（見本）','role':'driver'}],'equipment':resources['equipment'],'incidents':[]},('GET','/v1/member/portal'):{'ok':True,'registered':True,'organization':org,'customer':customer,'passengers':[passenger],'trips':[member_trip]},('POST','/v1/admin/billing-list'):{'ok':True,'organization':org,'trips':trips},('POST','/v1/admin/ledger-search'):{'ok':True,'organization':org,'summary':{'customer_count':1,'passenger_count':1,'linked_count':1,'trip_count':3},'customers':[customer],'passengers':[passenger],'duplicate_warnings':[]}}
+          # All traffic is intercepted. The mock responses never call the remote API.
+          def route(r):
+              req=r.request; u=urlsplit(req.url); key=(req.method,u.path)
+              if req.url.startswith(origin) and req.method in ('GET','HEAD'):
+                  local.append([req.method,u.path]); r.continue_(); return
+              if req.url.startswith(API+'/') and key in responses:
+                  mocks.append([req.method,u.path]); r.fulfill(status=200,json=responses[key],headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'content-type,authorization','Access-Control-Allow-Methods':'GET,POST,OPTIONS'}); return
+              if req.url.startswith(API+'/') and req.method=='OPTIONS' and any(k[1]==u.path for k in responses):
+                  mocks.append(['OPTIONS',u.path]); r.fulfill(status=204,headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'content-type,authorization','Access-Control-Allow-Methods':'GET,POST,OPTIONS'}); return
+              blocked.append([req.method,u.scheme,u.netloc,u.path]); r.abort()
+          with sync_playwright() as pw:
+              b=pw.chromium.launch(args=['--no-sandbox','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--disable-quic','--no-proxy-server','--disable-component-update','--disable-sync','--no-default-browser-check','--disable-features=WebRtcHideLocalIpsWithMdns','--force-webrtc-ip-handling-policy=disable_non_proxied_udp'])
+              c=b.new_context(viewport={'width':1440,'height':900},timezone_id='Asia/Tokyo',locale='ja-JP',service_workers='block'); c.route('**/*',route); c.on('page',lambda p:p.on('pageerror',lambda e:errors.append(str(e))))
+              c.route_web_socket('**/*',lambda ws:(blocked.append(['WEBSOCKET',ws.url]),ws.close())); p=c.new_page(); p.set_default_timeout(8000)
+              def size(w,h):p.set_viewport_size({'width':w,'height':h})
+              def login(screen='dashboard'):
+                  p.goto(origin+'owner-demo.html?screen='+screen); p.locator('#code').fill('1234'); p.locator('#loginForm button').click(); p.locator('#heading').wait_for(state='visible')
+              def go(screen):
+                  if not p.locator(f'[data-go="{screen}"]').first.is_visible():p.locator('#menu').click()
+                  p.locator(f'[data-go="{screen}"]').first.click(); p.locator('#heading').wait_for(state='visible')
+              screens=[('dashboard','管理者PC',1440,900,'.cards'),('calendar','管理者PC',1440,900,'.cal'),('trips','管理者PC',1440,900,'.trip'),('phone','電話受付',1440,900,'[data-form="book"]'),('dispatch','iPad配車',1024,768,'[data-form="assign"]'),('staff','スタッフ',390,844,'[data-form="incident"]'),('member','会員・家族',390,844,'[data-form="book"]'),('billing','料金管理',1440,900,'[data-form="billing"]'),('ledger','顧客台帳',1440,900,'.trip'),('settings','事業所設定',1440,900,'[data-form="setting-basic"]'),('system','環境確認',1440,900,'#content h2')]
+              for screen,role,w,h,marker in screens:
+                  def one():size(w,h);login(screen);snap(p,'demo-'+screen,role,'独立DEMO・固定ソース・架空データ・実API通信なし',marker)
+                  check('capture-demo-'+screen,one)
+              def popup():
+                  size(1440,900);login();p.locator('#ctSupportEntry').click();snap(p,'demo-support','操作サポート','独立DEMO・固定ソース・架空データ','#ctSupportDialog[open]');p.locator('.ct-green').click();snap(p,'demo-tutorial','チュートリアル','独立DEMO・固定ソース・架空データ','#ctTour');p.locator('#ctTourClose').click()
+              check('support-popup-and-tutorial',popup)
+              def chain():
+                  size(1440,900);login();go('phone');f=p.locator('[data-form="book"]');f.locator('[name=date]').fill(future);f.locator('[name=time]').select_option('10:30');f.locator('button').click();assert '模擬保存' in p.locator('#toast').inner_text()
+                  go('trips');assert future in p.locator('#content').inner_text();p.locator('[data-action="confirm"][data-value="11"]').click();assert '模擬確定' in p.locator('#toast').inner_text();go('dispatch');f=p.locator('[data-form="assign"][data-id="11"]');f.locator('[name=car]').select_option(index=1);f.locator('[name=driver]').select_option(index=1);f.locator('button').click();assert '模擬保存' in p.locator('#toast').inner_text();go('staff');
+                  for _ in range(3):p.locator('[data-action="advance"][data-value="11"]').click()
+                  f=p.locator('[data-form="incident"][data-id="11"]');f.locator('[name=type]').select_option('ヒヤリハット');f.locator('button').click();assert '報告：ヒヤリハット' in p.locator('#content').inner_text();go('billing');f=p.locator('[data-form="billing"][data-id="11"]');f.locator('[name=estimate]').fill('6500');f.locator('[name=charge]').fill('6500');f.locator('[name=paid]').fill('3000');f.locator('button').click();assert '3,500円' in p.locator('#content').inner_text();go('ledger');assert future in p.locator('#content').inner_text();go('member');assert future in p.locator('#content').inner_text();snap(p,'demo-member-after','会員・家族','独立DEMO・同画面内の模擬反映','#content');go('phone');f=p.locator('[data-form="book"]');f.locator('[name=date]').fill(future);f.locator('[name=time]').select_option('11:30');f.locator('button').click();go('trips');p.locator('[data-action="cancel"][data-value="12"]').click();assert '模擬取消' in p.locator('#toast').inner_text();p.reload();p.locator('#login').wait_for(state='visible');p.locator('#code').fill('1234');p.locator('#loginForm button').click();go('ledger');assert future not in p.locator('#content').inner_text()
+              check('demo-create-confirm-dispatch-complete-incident-billing-history-cancel-reset',chain)
+              for w in (1440,1024,768,390,320):
+                  def responsive():size(w,900 if w>=768 else 700);login('calendar');assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+                  check('responsive-'+str(w),responsive)
+              def original_admin(path,name,w,h,marker,role):
+                  size(w,h);p.evaluate('sessionStorage.clear();localStorage.clear()');p.goto(origin+path);p.locator('#adminCode').fill('1234');p.locator('#loginForm button[type=submit]').click();p.locator(marker).first.wait_for(state='visible');snap(p,name,role,'本体固定HTML・架空API応答・実認証なし',marker)
+              # Original role interfaces, with allowlisted synthetic API responses only.
+              for path,name,w,h,marker,role in [('owner.html','role-owner',1440,900,'#tripRows tr','管理者PC'),('owner-ipad.html','role-dispatch',1024,768,'#board .lane','iPad配車'),('billing.html','role-billing',1440,900,'#metrics > *','料金管理'),('ledger.html','role-ledger',1440,900,'#recordList .entry','顧客台帳')]:
+                  check('capture-'+name,lambda:original_admin(path,name,w,h,marker,role))
+              def staff():
+                  size(390,844);p.evaluate('sessionStorage.clear();localStorage.clear()');p.goto(origin+'staff.html');p.locator('#staffCode').fill('QA-STAFF');p.locator('#accessCode').fill('1234');p.locator('#loginForm button[type=submit]').click();snap(p,'role-staff','スタッフ','本体固定HTML・架空API応答・実認証なし','#tripList .trip');p.locator('[data-detail]').first.click();snap(p,'role-staff-detail','スタッフ詳細','本体固定HTML・架空API応答・実認証なし','#detail.open')
+              check('capture-role-staff',staff)
+              def member():
+                  size(390,844);p.goto(origin+'member.html');snap(p,'role-member','会員・家族','本体固定HTML・架空API応答・実LINE認証なし','.trip-card');p.locator('[data-action="return_contact"]').first.click();snap(p,'role-return-contact','帰りのお迎え連絡','本体固定HTML・架空API応答・送信なし','#actionModal:not(.hidden)')
+              check('capture-role-member',member)
+              def request():
+                  size(390,844);p.evaluate('sessionStorage.clear();localStorage.clear()');p.goto(origin+'index.html');p.wait_for_function("document.querySelector('#connectionStatus').textContent==='事業所へ接続済み'");snap(p,'role-request-1','依頼者','本体固定HTML・架空API応答・送信なし','#requesterName');p.locator('#requesterType').select_option('self');p.locator('#requesterName').fill('架空利用者 A');p.locator('#requesterPhone').fill('00000000000');p.locator('#relationship').fill('本人');p.locator('#nextButton').click();snap(p,'role-request-2','乗車者・介助条件','本体固定HTML・架空API応答・送信なし','#sameAsRequester');p.locator('#sameAsRequester').check();p.locator('#mobilityType').select_option('wheelchair');p.locator('#nextButton').click();p.locator('#pickupDate').fill(future);p.locator('#pickupTime').select_option('10:30');p.locator('#roundTrip').check();p.locator('#returnContact').check();p.locator('#pickupAddress').fill('架空のお迎え先');p.locator('#destinationAddress').fill('架空の目的地');snap(p,'role-request-3','希望日時・送迎内容','本体固定HTML・架空API応答・送信なし','#pickupDate');p.locator('#nextButton').click();snap(p,'role-request-4','依頼確認','本体固定HTML・架空API応答・送信なし','#summaryContent');assert p.locator('#nextButton').inner_text()=='この内容で送信'
+              check('capture-role-request',request)
+              b.close()
+          server.shutdown()
+          # Keep unexpected traffic/error failures visible. No production request can pass the router.
+          checks.append(['page-errors','PASS' if not errors else 'FAIL',str(errors)])
+          checks.append(['unexpected-blocked-requests','PASS' if not blocked else 'FAIL',str(blocked)])
+          checks.append(['remote-business-mutation','PASS','0; all API requests intercepted; only explicit synthetic auth/read responses permitted'])
+          (OUT/'capture-results.json').write_text(json.dumps({'source_sha':SOURCE,'checks':checks,'captures':shots,'blocked':blocked,'mock_requests':mocks,'local_requests':local,'page_errors':errors,'captured_at':stamp(),'business_mutation_external':0},ensure_ascii=False,indent=2),encoding='utf-8')
+          with (OUT/'image_manifest.csv').open('w',encoding='utf-8-sig',newline='') as f:
+              writer=csv.DictWriter(f,fieldnames=['file','sha256','width','height','captured_at','role','route','source_sha','condition','result','marker']);writer.writeheader();writer.writerows(shots)
+          print('RESULT',sum(x[1]=='PASS' for x in checks),'/',len(checks),'CAPTURES',len(shots));sys.exit(any(x[1]=='FAIL' for x in checks))
+          PY_CAPTURE
+          python -m py_compile "$RUNNER_TEMP/caretaxi-capture.py"
+          python "$RUNNER_TEMP/caretaxi-capture.py" source evidence
+      - name: Verify application source remains unchanged
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d source/.git
+          test -z "$(git -C source status --porcelain)"
+          printf 'Application source unchanged; no deployment step; no git push.\n' >> evidence/source.txt
+      - name: Upload isolated screenshots and QA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: caretaxi-proposal-r2-capture-evidence
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
